@@ -31,7 +31,6 @@ import { useShowDescendantNotesPreference } from "@/lib/descendant-notes-prefere
 import { MarkdownExportMemoryLimitError } from "@/lib/markdown-export-error";
 import type { MarkdownExportProgress } from "@/lib/markdown-export";
 import { createPluginScheduleAdapter } from "@/lib/plugins/plugin-schedule-adapter";
-import { useDesktopConnectorScheduler } from "@/hooks/useDesktopConnectorScheduler";
 import { createPluginCatalogAdapter } from "@/lib/plugins/plugin-catalog-sync";
 import {
   acknowledgePluginTrustWarning,
@@ -461,10 +460,6 @@ export const WorkspaceApp = ({
       }
     });
   }, [pluginHost, pluginHostReady, queryClient, scheduledTaskDeviceId]);
-  useDesktopConnectorScheduler({
-    enabled: Boolean(scheduledTaskDeviceId && !demoMode),
-    deviceId: scheduledTaskDeviceId,
-  });
   const [requestedPluginPanel, setRequestedPluginPanel] = useState<{
     panel: RegisteredPluginPanel;
     options?: PluginPanelOpenOptions;
@@ -595,7 +590,6 @@ export const WorkspaceApp = ({
   const [noteTitleFocusToken, setNoteTitleFocusToken] = useState(0);
   const [noteBodyFocusToken, setNoteBodyFocusToken] = useState(0);
   const [search, setSearch] = useState("");
-  const [selectedSharedNotebookId, setSelectedSharedNotebookId] = useState<string | null>(null);
   const [memoFilterMode, setMemoFilterMode] = useState<MemoFilterMode>("all");
   const [memoSortMode, setMemoSortMode] = useState<MemoSortMode>(readMemoSortPreference);
   const [mobileEditorReturnPreview, setMobileEditorReturnPreview] = useState<MobileEditorReturnPreview | null>(() =>
@@ -786,7 +780,7 @@ export const WorkspaceApp = ({
   const visibleActivePane: Pane = mobileEditorReturnMemoId ? "memos" : activePane;
   const defaultMemoNotebookId = findInboxNotebookId(notebooks);
   const createMemoNotebookId = getCreateMemoNotebookId(selectedNotebookId, notebooks, defaultMemoNotebookId);
-  const canCreateMemo = Boolean(createMemoNotebookId && memoView === "notebook");
+  const canCreateMemo = Boolean(createMemoNotebookId && memoView !== "trash");
   const memoSelectionModeActive = memoSelectionMode || selectedMemoIds.size > 0;
   const mobileSearchActive = mobileBottomNavActive === "search";
   const workspaceBackTargetActive = Boolean(
@@ -1148,44 +1142,11 @@ export const WorkspaceApp = ({
     () => (selectedNotebookId && !selectedTag ? getNotebookScopeIds(notebooks, selectedNotebookId, showDescendantNotes) : []),
     [notebooks, selectedNotebookId, selectedTag, showDescendantNotes]
   );
-  const sharedWithMeAvailable = authRequired && Boolean(user);
-  const sharedNotebooksQuery = useQuery({
-    queryKey: ["shared-with-me-notebooks", user?.id],
-    queryFn: () => api.listSharedWithMeNotebooks(),
-    enabled: sharedWithMeAvailable && memoView === "shared" && isOnline,
-    retry: false,
-  });
-  const sharedNotebooks = sharedNotebooksQuery.data?.notebooks ?? [];
-
   const memosQuery = useInfiniteQuery({
-    // Repository reads can resolve from IndexedDB without a network request;
-    // shared-with-me stays strictly online and never touches the local sync mirror.
-    networkMode: memoView === "shared" ? "online" : "offlineFirst",
-    queryKey: [
-      "memos",
-      memoView,
-      memoView === "shared" ? selectedSharedNotebookId : selectedNotebookId,
-      search,
-      memoFilterMode,
-      memoSortMode,
-      selectedNotebookScopeIds,
-      selectedTag,
-    ],
-    enabled: memoView !== "shared" || (sharedWithMeAvailable && isOnline),
-    queryFn: async ({ pageParam }) => {
-      if (memoView === "shared") {
-        const result = await api.listSharedWithMeMemos({
-          notebookId: selectedSharedNotebookId,
-          q: search,
-          cursor: pageParam,
-        });
-        return {
-          memos: result.memos,
-          totalCount: result.memos.length,
-          nextCursor: result.nextCursor,
-        };
-      }
-      return repository.listMemos({
+    // Repository reads can resolve from IndexedDB without a network request.
+    networkMode: "offlineFirst",
+    queryKey: ["memos", memoView, selectedNotebookId, search, memoFilterMode, memoSortMode, selectedNotebookScopeIds, selectedTag],
+    queryFn: ({ pageParam }) => repository.listMemos({
         includeTotal: !pageParam,
         cursor: pageParam,
         notebookId: memoView === "notebook" && !selectedTag ? selectedNotebookId : null,
@@ -1196,8 +1157,7 @@ export const WorkspaceApp = ({
         filter: memoFilterMode,
         sort: memoSortMode,
         offset: pageParam ? Number(pageParam) : 0,
-      });
-    },
+      }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
@@ -1226,8 +1186,8 @@ export const WorkspaceApp = ({
     }
 
     const loadedMemos = Array.from(memoMap.values());
-    return memoView === "notebook" && window.edgeeverDesktop?.isAvailable && (memoSortMode === "title-asc" || memoSortMode === "title-desc")
-      ? sortDesktopTitleMemoSummaries(loadedMemos, memoSortMode, true)
+    return window.edgeeverDesktop?.isAvailable && (memoSortMode === "title-asc" || memoSortMode === "title-desc")
+      ? sortDesktopTitleMemoSummaries(loadedMemos, memoSortMode, memoView !== "trash")
       : loadedMemos;
   }, [memosQuery.data?.pages, mobileEditorReturnPreview, memoSortMode, memoView]);
   const totalMemoCount = memosQuery.data?.pages[0]?.totalCount ?? memos.length;
@@ -1271,25 +1231,18 @@ export const WorkspaceApp = ({
   }, [rendererRecoveryMode, selectedMemoId]);
 
   const memoQuery = useQuery({
-    networkMode: memoView === "shared" ? "online" : "offlineFirst",
+    networkMode: "offlineFirst",
     queryKey: detailMemoId ? memoDetailQueryKey(detailMemoId, memoView) : ["memo", detailMemoId, memoView],
-    queryFn: () =>
-      memoView === "shared"
-        ? api.getSharedWithMeMemo(detailMemoId as string)
-        : repository.getMemo(detailMemoId as string, memoView === "trash"),
-    enabled: Boolean(detailMemoId) && (memoView !== "shared" || (sharedWithMeAvailable && isOnline)),
+    queryFn: () => repository.getMemo(detailMemoId as string, memoView === "trash"),
+    enabled: Boolean(detailMemoId),
   });
   const prefetchMemoDetail = useCallback((memoId: string) => {
-    if (memoView === "shared" && (!sharedWithMeAvailable || !isOnline)) return;
     void queryClient.prefetchQuery({
-      networkMode: memoView === "shared" ? "online" : "offlineFirst",
+      networkMode: "offlineFirst",
       queryKey: memoDetailQueryKey(memoId, memoView),
-      queryFn: () =>
-        memoView === "shared"
-          ? api.getSharedWithMeMemo(memoId)
-          : repository.getMemo(memoId, memoView === "trash"),
+      queryFn: () => repository.getMemo(memoId, memoView === "trash"),
     });
-  }, [isOnline, memoView, queryClient, repository, sharedWithMeAvailable]);
+  }, [memoView, queryClient, repository]);
   useEffect(() => {
     evictIdleMemoDetails(queryClient, detailMemoId);
   }, [detailMemoId, queryClient]);
@@ -2135,7 +2088,7 @@ export const WorkspaceApp = ({
   };
 
   const handleMoveMemoFromList = (memoId: string, targetNotebookId: string) => {
-    if (memoView !== "notebook") {
+    if (memoView === "trash") {
       return;
     }
 
@@ -2151,7 +2104,7 @@ export const WorkspaceApp = ({
   };
 
   const handleToggleMemoPinned = (memo: MemoSummary) => {
-    if (memoView !== "notebook") {
+    if (memoView === "trash") {
       return;
     }
 
@@ -2178,7 +2131,7 @@ export const WorkspaceApp = ({
   };
 
   const handleDuplicateMemo = (memo: { id: string; title: string | null }) => {
-    if (duplicateMemoMutation.isPending || memoView !== "notebook") return;
+    if (duplicateMemoMutation.isPending || memoView === "trash") return;
     duplicateMemoMutation.mutate({
       memoId: memo.id,
       title: t("editor.duplicateTitle", { title: getMemoDisplayTitle(memo.title, t("common.untitledMemo")) }).slice(0, 160),
@@ -2186,7 +2139,7 @@ export const WorkspaceApp = ({
   };
 
   const handleMerge = () => {
-    if (mergeMutation.isPending || selectedMemoIds.size < 2 || memoView !== "notebook") {
+    if (mergeMutation.isPending || selectedMemoIds.size < 2 || memoView === "trash") {
       return;
     }
 
@@ -2360,7 +2313,6 @@ export const WorkspaceApp = ({
   ) : null;
 
   const handleDeleteMemoFromList = (memoId: string) => {
-    if (memoView === "shared") return;
     if (memoView !== "trash") {
       deleteMemoMutation.mutate({ memoId, permanent: false });
       return;
@@ -2403,7 +2355,6 @@ export const WorkspaceApp = ({
     clearPendingMemoSelection();
     navigateWorkspaceHome();
     setMemoView("notebook");
-    setSelectedSharedNotebookId(null);
     setSelectedTag(null);
     setSelectedNotebookId(notebookId);
     setRightView("editor");
@@ -2421,7 +2372,6 @@ export const WorkspaceApp = ({
     clearPendingMemoSelection();
     navigateWorkspaceHome();
     setMemoView("notebook");
-    setSelectedSharedNotebookId(null);
     setSelectedTag(null);
     setSelectedNotebookId(null);
     setRightView("editor");
@@ -2429,22 +2379,6 @@ export const WorkspaceApp = ({
     clearMemoSelection();
     clearPendingCreatedMemo();
     setCreatedMemoEditId(null);
-    setMobileNotebookPickerOpen(false);
-    setActivePane("memos");
-  };
-
-  const handleOpenSharedWithMe = () => {
-    clearPendingMemoSelection();
-    navigateWorkspaceHome();
-    setMemoView("shared");
-    setSelectedSharedNotebookId(null);
-    setSelectedTag(null);
-    setRightView("editor");
-    setMobileBottomNavActive("home");
-    clearMemoSelection();
-    clearPendingCreatedMemo();
-    setCreatedMemoEditId(null);
-    setSelectedMemoId(null);
     setMobileNotebookPickerOpen(false);
     setActivePane("memos");
   };
@@ -3368,8 +3302,6 @@ export const WorkspaceApp = ({
                   onMoveNotebook={handleMoveNotebook}
                   onMoveMemos={handleMoveDraggedMemos}
                   onBackToList={handleSelectAllMemos}
-                  showSharedWithMe={sharedWithMeAvailable}
-                  onOpenSharedWithMe={handleOpenSharedWithMe}
                   onLogout={onLogout}
                   isLoggingOut={isLoggingOut}
                   imageCompressionEnabled={imageCompressionEnabled}
@@ -3445,13 +3377,6 @@ export const WorkspaceApp = ({
               selectedTag={selectedTag}
               notebooks={notebooks}
               view={memoView}
-              sharedNotebooks={sharedNotebooks}
-              selectedSharedNotebookId={selectedSharedNotebookId}
-              onSelectSharedNotebook={(id) => {
-                setSelectedSharedNotebookId(id);
-                setSelectedMemoId(null);
-              }}
-              isOnline={isOnline}
               memos={memos}
               totalMemoCount={totalMemoCount}
               hasMoreMemos={Boolean(memosQuery.hasNextPage)}
@@ -3698,7 +3623,7 @@ export const WorkspaceApp = ({
                           memo={selectedMemo}
                           notebooks={notebooks}
                           repository={repository}
-                          readOnly={memoView === "trash" || memoView === "shared" || selectedMemo.isDeleted}
+                          readOnly={memoView === "trash" || selectedMemo.isDeleted}
                           desktopFocusMode={desktopFocusModeActive}
                           onBackToList={() => {
                             clearPendingCreatedMemo();
@@ -3744,7 +3669,7 @@ export const WorkspaceApp = ({
                           memo={selectedMemo}
                           notebooks={notebooks}
                           repository={repository}
-                          readOnly={memoView === "trash" || memoView === "shared" || selectedMemo.isDeleted}
+                          readOnly={memoView === "trash" || selectedMemo.isDeleted}
                           desktopFocusMode={desktopFocusModeActive}
                           onBackToList={() => {
                             clearPendingCreatedMemo();
@@ -3781,7 +3706,7 @@ export const WorkspaceApp = ({
                           memo={selectedMemo}
                           notebooks={notebooks}
                           repository={repository}
-                          readOnly={memoView === "trash" || memoView === "shared" || selectedMemo.isDeleted}
+                          readOnly={memoView === "trash" || selectedMemo.isDeleted}
                           desktopFocusMode={desktopFocusModeActive}
                           onRegisterPendingSave={registerPendingEditorSave}
                           onBackToList={() => {
@@ -3806,7 +3731,7 @@ export const WorkspaceApp = ({
                           memo={selectedMemo}
                           notebooks={notebooks}
                           repository={repository}
-                          readOnly={memoView === "trash" || memoView === "shared" || selectedMemo.isDeleted}
+                          readOnly={memoView === "trash" || selectedMemo.isDeleted}
                           desktopFocusMode={desktopFocusModeActive}
                           onBackToList={() => {
                             clearPendingCreatedMemo();
@@ -3842,7 +3767,7 @@ export const WorkspaceApp = ({
                           memo={selectedMemo}
                           notebooks={notebooks}
                           repository={repository}
-                          readOnly={memoView === "trash" || memoView === "shared" || selectedMemo.isDeleted}
+                          readOnly={memoView === "trash" || selectedMemo.isDeleted}
                           aiAssistantOpenToken={noteAiAssistantOpenToken}
                           shortcutSettings={shortcutSettings}
                           companionAvailable={authRequired && Boolean(user) && !demoMode}
@@ -3899,18 +3824,6 @@ export const WorkspaceApp = ({
                     noteProse={noteProse}
                     mobileDefaultEditMemoId={createdMemoEditId}
                     isTrashView={memoView === "trash"}
-                    readOnly={memoView === "shared"}
-                    sharedOwnerLabel={
-                      memoView === "shared" && selectedMemo && "owner" in selectedMemo
-                        ? ((selectedMemo as { owner: { username: string; displayName: string | null } }).owner.displayName ||
-                          (selectedMemo as { owner: { username: string; displayName: string | null } }).owner.username)
-                        : null
-                    }
-                    sharedNotebookName={
-                      memoView === "shared" && selectedMemo && "notebookName" in selectedMemo
-                        ? (selectedMemo as { notebookName?: string | null }).notebookName ?? null
-                        : null
-                    }
                     notebooks={notebooks}
                     isLoading={memoQuery.isLoading}
                     contentSearchQuery={search}
@@ -3976,7 +3889,7 @@ export const WorkspaceApp = ({
                     onMobileDefaultEditConsumed={handleMobileDefaultEditConsumed}
                     onSaveAsTemplate={handleSaveAsTemplate}
                     onDuplicateMemo={handleDuplicateMemo}
-                    onOpenInNewWindow={noteWindowsAvailable && memoView === "notebook" ? handleOpenMemoInNewWindow : undefined}
+                    onOpenInNewWindow={noteWindowsAvailable && memoView !== "trash" ? handleOpenMemoInNewWindow : undefined}
                     onRegisterPendingSave={registerPendingEditorSave}
                     />
                       )}
@@ -4151,7 +4064,7 @@ export const WorkspaceApp = ({
       {(visibleActivePane !== "editor" || showMobileSettingsNav) && !memoSelectionModeActive && (
         <MobileBottomNav
           activeItem={mobileBottomNavActive}
-          canCreateMemo={canCreateMemo && memoView === "notebook"}
+          canCreateMemo={canCreateMemo && memoView !== "trash"}
           isCreating={createMemoMutation.isPending}
           onCreateMemo={handleCreateMemo}
           onHome={handleMobileHome}
@@ -4160,7 +4073,7 @@ export const WorkspaceApp = ({
       )}
       {mobileNotebookPickerOpen && (
         <MobileNotebookPicker
-          currentLabel={memoView === "trash" ? t("notebookPane.trash") : memoView === "shared" ? t("notebookPane.sharedWithMe") : selectedTag ? `#${selectedTag}` : undefined}
+          currentLabel={memoView === "trash" ? t("notebookPane.trash") : selectedTag ? `#${selectedTag}` : undefined}
           notebooks={notebooks}
           selectedNotebookId={selectedNotebookId}
           onClose={() => setMobileNotebookPickerOpen(false)}

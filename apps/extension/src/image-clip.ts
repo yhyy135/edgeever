@@ -1,5 +1,3 @@
-import { clipMemoTitle } from "./clip-title";
-
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set([
@@ -185,7 +183,7 @@ export const noteTitleForImage = (pageTitle: string, alt: string, fallback: stri
   const candidate = pageTitle.replace(/\s+/g, " ").trim()
     || alt.replace(/\s+/g, " ").trim()
     || fallback;
-  return clipMemoTitle(candidate);
+  return candidate.slice(0, 160);
 };
 
 export const imageAltText = (alt: string, fallback: string) => {

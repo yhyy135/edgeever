@@ -1,5 +1,4 @@
 import { clipDateTimeText } from "./clip-time";
-import { clipMemoTitle } from "./clip-title";
 import { createDocument } from "@mixmark-io/domino";
 import TurndownService from "turndown";
 import type { ImageNoteClient } from "./image-clip";
@@ -315,11 +314,11 @@ export const resolveZhihuNote = (
 
 export const zhihuNoteTitle = (input: { title: string; author: string; body: string; fallback: string }) => {
   const heading = plainLine(input.title);
-  if (heading) return clipMemoTitle(heading);
+  if (heading) return heading.slice(0, 160);
   const first = input.body.split("\n").map((line) => line.replace(/^!\[[^\]]*]\([^)]*\)$/, "").trim()).find(Boolean) ?? "";
   const name = plainLine(input.author);
   const combined = name && first ? `${name}: ${first}` : (first || name || input.fallback);
-  return clipMemoTitle(plainLine(combined));
+  return plainLine(combined).slice(0, 160);
 };
 
 export const zhihuNoteMarkdown = (input: {

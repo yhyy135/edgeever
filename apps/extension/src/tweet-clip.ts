@@ -1,5 +1,4 @@
 import { clipDateTimeText } from "./clip-time";
-import { clipMemoTitle } from "./clip-title";
 import { imageAltText, type ImageNoteClient } from "./image-clip";
 
 const TWEET_HOSTS = new Set([
@@ -109,7 +108,7 @@ export const tweetNoteTitle = (input: { displayName: string; handle: string; tex
     || (input.handle.trim() ? `@${input.handle.replace(/^@/, "").trim()}` : "");
   const firstLine = cleanTweetText(input.text).split("\n").map((line) => line.trim()).find(Boolean) ?? "";
   const combined = name && firstLine ? `${name}: ${firstLine}` : (firstLine || name || input.fallback);
-  return clipMemoTitle(combined);
+  return combined.replace(/\s+/g, " ").trim().slice(0, 160);
 };
 
 export const isCapturedTweet = (value: unknown): value is CapturedTweet | CapturedTweetFailure => {
