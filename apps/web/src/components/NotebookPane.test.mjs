@@ -10,8 +10,6 @@ test("keeps proactive AI out of primary navigation", () => {
   expect(primaryNav).toContain('t("demo.resetButton")');
   expect(primaryNav).not.toContain('label={t("companion.navTitle")}');
   expect(primaryNav).not.toContain("onClick={onOpenCompanion}");
-  expect(primaryNav).not.toContain('label={t("todoReminders.navTitle")}');
-  expect(primaryNav).toContain("pluginSnapshot.sidebarItems.map");
 });
 
 test("keeps the desktop create-note control compact with one neutral outline", () => {

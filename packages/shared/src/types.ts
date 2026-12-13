@@ -54,7 +54,6 @@ export type MemoSummary = {
 };
 
 export type MemoDetail = MemoSummary & {
-  rowPage?: { tableId: string; recordId: string };
   contentJson: TiptapDoc;
   contentMarkdown: string;
   contentText: string;
